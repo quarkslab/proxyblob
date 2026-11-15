@@ -101,9 +101,14 @@ func ExtractUDPHeader(data []byte) (string, int, byte) {
 }
 
 // UDPAddress encodes an actual socket address without losing its address family.
+// An address without an IP (a host that hides it, such as the WASM agent's) is
+// encoded as 0.0.0.0: any other choice would emit an ATYP whose address bytes
+// are missing, and the reader would consume payload as the address.
 func UDPAddress(addr *net.UDPAddr) []byte {
 	var b []byte
-	if ip := addr.IP.To4(); ip != nil {
+	if len(addr.IP) == 0 {
+		b = []byte{IPv4, 0, 0, 0, 0}
+	} else if ip := addr.IP.To4(); ip != nil {
 		b = append([]byte{IPv4}, ip...)
 	} else {
 		b = append([]byte{IPv6}, addr.IP.To16()...)
