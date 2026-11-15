@@ -680,3 +680,25 @@ func creditPayload(consumed, window uint64) []byte {
 	binary.BigEndian.PutUint64(b[8:], window)
 	return b
 }
+
+// Streams admitted into peer headroom must not loosen the growth budget.
+func TestGrowReservationWithStreamsInHeadroom(t *testing.T) {
+	cfg := DefaultFlowConfig()
+	cfg.StreamWindow, cfg.MaxStreamWindow, cfg.MaxStreams, cfg.ControlSlots = 1<<10, 4<<10, 4, 16
+	cfg.TunnelWindow = cfg.MaxStreams*cfg.StreamWindow + cfg.StreamWindow
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	h, err := NewBaseHandlerWithConfig(context.Background(), a, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Abort()
+	h.flowMu.Lock()
+	h.streams = cfg.MaxStreams + 1 // one peer stream in headroom
+	h.reserved = h.streams * cfg.StreamWindow
+	h.flowMu.Unlock()
+	if h.growReservation(cfg.StreamWindow) {
+		t.Fatal("growth granted beyond the tunnel window")
+	}
+}

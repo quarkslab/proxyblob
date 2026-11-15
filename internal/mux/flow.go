@@ -159,7 +159,9 @@ func (h *BaseHandler) slotWait() <-chan struct{} {
 func (h *BaseHandler) growReservation(delta int) bool {
 	h.flowMu.Lock()
 	defer h.flowMu.Unlock()
-	admission := (h.flow.MaxStreams - h.streams) * h.flow.StreamWindow
+	// Streams admitted into peer headroom can push streams past MaxStreams; a
+	// negative admission term would then loosen the budget instead of keeping it.
+	admission := max(h.flow.MaxStreams-h.streams, 0) * h.flow.StreamWindow
 	if h.reserved+admission > h.flow.TunnelWindow-delta {
 		return false
 	}

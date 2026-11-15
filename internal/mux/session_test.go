@@ -190,3 +190,114 @@ func TestLatePacketForClosedStreamGetsNoReply(t *testing.T) {
 		}
 	}
 }
+
+// A peer at capacity must report diag.ErrCapacity, not a state error.
+func TestSessionPeerCapacityReportsCapacity(t *testing.T) {
+	small := DefaultFlowConfig()
+	small.MaxStreams, small.ControlSlots = 1, 64 // MaxStreams 1 has no peer headroom
+	a, b := net.Pipe()
+	opener, err := NewSession(context.Background(), a, DefaultFlowConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := make(chan byte, 4)
+	opener.OnError = func(_ uuid.UUID, code byte) { codes <- code }
+	acceptor, err := NewSession(context.Background(), b, small, WithAccept())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opener.StartReceiving()
+	acceptor.StartReceiving()
+	t.Cleanup(func() { opener.Stop(); acceptor.Stop(); a.Close(); b.Close() })
+
+	openAccepted(t, opener, acceptor) // fills the acceptor's only slot
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := opener.Open(ctx); err == nil {
+		t.Fatal("stream beyond peer capacity opened")
+	}
+	select {
+	case code := <-codes:
+		if code != byte(diag.ErrCapacity) {
+			t.Fatalf("peer refusal code %d, want ErrCapacity (%d)", code, diag.ErrCapacity)
+		}
+	case <-ctx.Done():
+		t.Fatal("no refusal code reported")
+	}
+}
+
+// A stream the peer closes before Accept takes it is skipped, not handed out.
+func TestSessionAcceptSkipsStreamsClosedWhileQueued(t *testing.T) {
+	opener, acceptor := sessionPair(t, DefaultFlowConfig(), WithAccept())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	first, err := opener.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	for acceptor.Streams() != 0 {
+		if ctx.Err() != nil {
+			t.Fatal("peer close never reached the acceptor")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	second, err := opener.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := acceptor.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID() != second.ID() {
+		t.Fatalf("Accept returned stream %v, closed while queued; want %v", got.ID(), second.ID())
+	}
+}
+
+// Cancelling Open tells the peer the stream was cancelled locally.
+func TestSessionOpenCancelSendsStreamCanceled(t *testing.T) {
+	a, b := net.Pipe()
+	opener, err := NewSession(context.Background(), a, DefaultFlowConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { opener.Stop(); a.Close(); b.Close() }()
+	go opener.ReceiveLoop()
+	// Read the NEW, never acknowledge it, then capture the CLOSE.
+	records := make(chan *Packet, 4)
+	go func() {
+		buf, acc := make([]byte, 4096), []byte(nil)
+		for {
+			n, err := b.Read(buf)
+			if err != nil {
+				return
+			}
+			acc = append(acc, buf[:n]...)
+			for {
+				p, used, err := ParseNext(acc)
+				if err != nil {
+					break
+				}
+				acc = acc[used:]
+				records <- p
+			}
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-records // NEW
+		cancel()
+	}()
+	if _, err := opener.Open(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Open: %v", err)
+	}
+	select {
+	case p := <-records:
+		if p.Command != CmdClose || len(p.Data) != 1 || p.Data[0] != diag.ErrStreamCanceled {
+			t.Fatalf("close record %d %v, want CmdClose [%d]", p.Command, p.Data, diag.ErrStreamCanceled)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no CLOSE after cancelled Open")
+	}
+}

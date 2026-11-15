@@ -138,7 +138,8 @@ func (r *Reservation) Open(ctx context.Context) (*ProtocolConn, error) {
 	case <-c.Established():
 		return c.ProtocolConn(), nil
 	case <-ctx.Done():
-		err = ctx.Err()
+		// The caller gave up (its client went away): a local cancellation.
+		code, err = diag.ErrStreamCanceled, ctx.Err()
 	case <-s.Ctx.Done():
 		err = net.ErrClosed
 	case <-c.Closed:
@@ -146,8 +147,8 @@ func (r *Reservation) Open(ctx context.Context) (*ProtocolConn, error) {
 	case <-timer.C:
 		code, err = diag.ErrTransportTimeout, os.ErrDeadlineExceeded
 	}
+	// SendClose also removes the stream from Connections.
 	s.SendClose(c.ID, code)
-	s.Connections.Delete(c.ID)
 	return nil, err
 }
 
@@ -161,14 +162,23 @@ func (s *Session) Open(ctx context.Context) (*ProtocolConn, error) {
 }
 
 // Accept returns the next stream opened by the peer. It requires WithAccept.
+// Streams the peer closed while queued are skipped: they have already
+// released their slot, and handing them out would only yield closed streams.
 func (s *Session) Accept(ctx context.Context) (*ProtocolConn, error) {
-	select {
-	case pc := <-s.accepted:
-		return pc, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-s.Ctx.Done():
-		return nil, net.ErrClosed
+	for {
+		select {
+		case pc := <-s.accepted:
+			select {
+			case <-pc.Done():
+				continue
+			default:
+			}
+			return pc, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-s.Ctx.Done():
+			return nil, net.ErrClosed
+		}
 	}
 }
 
@@ -183,7 +193,8 @@ func (s *Session) OnNew(id uuid.UUID, data []byte) byte {
 	}
 	c, err := s.AcceptConnection(id, data)
 	if err != nil {
-		return diag.ErrInvalidState
+		// Keep the cause: a full session is diag.ErrCapacity, not a bad state.
+		return diag.ErrorCode(err)
 	}
 	if s.Ctx.Err() != nil {
 		c.Close()
@@ -199,8 +210,10 @@ func (s *Session) OnNew(id uuid.UUID, data []byte) byte {
 			s.SendClose(id, diag.ErrConnectionClosed)
 			return
 		}
-		// Registered streams never exceed MaxStreams plus peer headroom, the
-		// channel's capacity.
+		// Live registered streams never exceed MaxStreams plus peer headroom, the
+		// channel's capacity. Streams closed while queued free their slot but stay
+		// queued until Accept skips them, so a stalled Accept can still block here;
+		// the session context bounds that.
 		select {
 		case s.accepted <- pc:
 		case <-s.Ctx.Done():
