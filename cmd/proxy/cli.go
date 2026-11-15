@@ -191,7 +191,10 @@ func AddCommands(app *grumble.App) {
 				return nil
 			}
 
-			log.Info().Str("listener_id", listenerID).Str("connection_string", connString).Msg("Connection string generated")
+			// The string is the command's output, not a log event: print it at any
+			// log level, and keep the credential out of the log stream.
+			log.Info().Str("listener_id", listenerID).Str("validity", expiry.String()).Msg("Connection string generated")
+			c.App.Println(connString)
 			return nil
 		},
 	})
@@ -312,13 +315,19 @@ func AddCommands(app *grumble.App) {
 		Aliases: []string{"rm"},
 		Help:    "remove an agent (disconnect and stop proxy)",
 		Args: func(a *grumble.Args) {
-			a.String("agent-id", "ID of the agent to disconnect", grumble.Default(selectedAgent))
+			// The default is read at registration, before any selection, so the
+			// selected agent is applied in Run.
+			a.String("agent-id", "ID of the agent to disconnect (defaults to selected agent)", grumble.Default(""))
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
 			agentID := c.Args.String("agent-id")
 			if agentID == "" {
 				agentID = selectedAgent
+			}
+			if agentID == "" {
+				log.Error().Msg("No agent specified and no agent selected. Use 'agent select <id>' first or specify an agent ID")
+				return nil
 			}
 
 			err := op.RemoveAgent(agentID)
