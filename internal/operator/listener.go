@@ -51,7 +51,7 @@ type ListenerInfo struct {
 	ID        string    // listener ID/name
 	Status    string    // "running" or "stopped"
 	Protocol  string    // protocol scheme
-	Address   string    // listen address
+	Address   string    // configured storage URL, without credentials
 	StartedAt time.Time // when started (if running)
 }
 
@@ -178,15 +178,27 @@ func (o *Operator) Listeners() []ListenerInfo {
 				info.Status = "running"
 				info.StartedAt = state.StartedAt
 				info.Protocol = state.Config.Driver
-				info.Address = state.ListenAddr
 			}
 		}
 		if info.Protocol == "" {
 			info.Protocol = listenerConfig.Driver
 		}
+		// Never state.ListenAddr: it embeds the account key as URL userinfo.
+		info.Address = redactURL(listenerConfig.Address)
 		infos = append(infos, info)
 	}
 	return infos
+}
+
+// redactURL drops any userinfo (credentials) from a URL meant for display.
+// A string that does not parse as a URL is withheld entirely.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(invalid URL)"
+	}
+	u.User = nil
+	return u.String()
 }
 
 func (s *ListenerState) status() listenerPhase { s.mu.Lock(); defer s.mu.Unlock(); return s.phase }
