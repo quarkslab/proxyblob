@@ -32,8 +32,8 @@ const banner = `
     |_|   |_|  \___/_/\_\\__, |____/|_|\___/|_.__/ 
                          |___/                     
 
-    SOCKS Proxy over Azure Storage services (v2.5 - aware)
-   ---------------------------------------------------------
+    SOCKS Proxy over Azure Storage services (v2.6)
+   ------------------------------------------------
 
 `
 

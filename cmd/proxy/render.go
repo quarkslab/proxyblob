@@ -72,7 +72,7 @@ func RenderAgentTable(agents []operator.AgentInfo, now time.Time, long bool) str
 	if long {
 		t.AppendHeader(table.Row{"Agent ID", "Info", "Listener", "Proxy Port", "Connected At", "Last Seen", "Session Expires"})
 	} else {
-		t.AppendHeader(table.Row{"ID", "Info", "Listener", "Port", "Last Seen"})
+		t.AppendHeader(table.Row{"Agent ID", "Info", "Listener", "Proxy Port", "Last Seen"})
 	}
 	for _, a := range agents {
 		lastSeen := formatRelativeTime(a.LastSeenTime())
