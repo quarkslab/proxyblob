@@ -2,6 +2,7 @@ package main
 
 import (
 	"proxyblob/internal/operator"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -119,5 +120,23 @@ func TestRenderListenerTableNoColor(t *testing.T) {
 	colorOutput = false
 	if strings.Contains(RenderListenerTable(listeners, "", false), "\033[") {
 		t.Fatal("ANSI codes with colors disabled")
+	}
+}
+
+func TestWithPrefix(t *testing.T) {
+	names := []string{"proxyblobdev", "myproxyblob", "aznetdev-blob", "proxy"}
+	tests := []struct {
+		prefix string
+		want   []string
+	}{
+		{"", names},
+		{"pro", []string{"proxyblobdev", "proxy"}},
+		{"az", []string{"aznetdev-blob"}},
+		{"zzz", nil},
+	}
+	for _, tt := range tests {
+		if got := withPrefix(names, tt.prefix); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("withPrefix(%q) = %q, want %q", tt.prefix, got, tt.want)
+		}
 	}
 }

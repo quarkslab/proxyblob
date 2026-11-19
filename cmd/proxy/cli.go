@@ -339,8 +339,21 @@ func AddCommands(app *grumble.App) {
 }
 
 // CompleteAgents provides tab completion for agent IDs.
-func CompleteAgents(_ string, _ []string) []string {
-	return op.AgentIDs()
+func CompleteAgents(prefix string, _ []string) []string {
+	return withPrefix(op.AgentIDs(), prefix)
+}
+
+// withPrefix keeps the candidates that start with prefix. grumble strips the
+// prefix from every candidate it is given, so one that does not match would be
+// shown glued to it (typing "pro" would offer "promyproxyblob").
+func withPrefix(candidates []string, prefix string) []string {
+	var matches []string
+	for _, c := range candidates {
+		if strings.HasPrefix(c, prefix) {
+			matches = append(matches, c)
+		}
+	}
+	return matches
 }
 
 // agentArgHelp describes the optional agent argument of start, stop and remove.
@@ -401,12 +414,12 @@ func clearSelectionIf(c *grumble.Context, agentID string) {
 }
 
 // CompleteListeners provides tab completion for listener IDs.
-func CompleteListeners(_ string, _ []string) []string {
-	var completions []string
+func CompleteListeners(prefix string, _ []string) []string {
+	var names []string
 	for _, listenerConfig := range config.Listeners {
-		completions = append(completions, listenerConfig.Name)
+		names = append(names, listenerConfig.Name)
 	}
-	return completions
+	return withPrefix(names, prefix)
 }
 
 // setupCLI initializes the command-line interface with basic configuration.
