@@ -258,9 +258,11 @@ func (s *Session) OnData(id uuid.UUID, data []byte) byte {
 }
 
 // OnClose applies the peer's close. Its code is reported only when an OnError
-// handler is installed, so an agent never prints peer diagnostics.
+// handler is installed, so an agent never prints peer diagnostics, and only for
+// a stream still open here: when both ends close at once (both half-closed idle
+// timers firing), this side has already reported its own close.
 func (s *Session) OnClose(id uuid.UUID, code byte) byte {
-	if s.OnError != nil {
+	if _, open := s.Connections.Load(id); open && s.OnError != nil {
 		s.ReportError(id, code)
 	}
 	return s.PeerClose(id, code)

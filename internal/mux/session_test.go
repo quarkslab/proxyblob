@@ -301,3 +301,35 @@ func TestSessionOpenCancelSendsStreamCanceled(t *testing.T) {
 		t.Fatal("no CLOSE after cancelled Open")
 	}
 }
+
+// When both ends close a stream at once, the peer's close for a stream already
+// closed here must not be reported a second time.
+func TestSessionOnCloseReportsOnlyOpenStreams(t *testing.T) {
+	opener, acceptor := sessionPair(t, DefaultFlowConfig(), WithAccept())
+	var reported []uuid.UUID
+	var mu sync.Mutex
+	opener.OnError = func(id uuid.UUID, _ byte) { mu.Lock(); reported = append(reported, id); mu.Unlock() }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	open := func() *ProtocolConn {
+		pc, err := opener.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := acceptor.Accept(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return pc
+	}
+	closedHere, live := open(), open()
+
+	closedHere.CloseWithCode(byte(diag.ErrHalfClosedIdle))
+	opener.OnClose(closedHere.ID(), byte(diag.ErrHalfClosedIdle)) // the crossing close
+	opener.OnClose(live.ID(), byte(diag.ErrHalfClosedIdle))
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reported) != 1 || reported[0] != live.ID() {
+		t.Fatalf("reported %v, want only the live stream %v", reported, live.ID())
+	}
+}
