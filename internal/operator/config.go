@@ -11,7 +11,7 @@ import (
 type ListenerConfig struct {
 	SessionDuration    string `json:"session_duration,omitempty"` // Go duration for newly issued sessions; default 24h
 	Name               string `json:"name"`                       // listener name/ID
-	Driver             string `json:"driver"`                     // azblob, aztable, or azqueue
+	Driver             string `json:"driver"`                     // azblob, azqueue, aztable, or azfile
 	Address            string `json:"address"`                    // endpoint URL (e.g. http://127.0.0.1:10001)
 	StorageAccountName string `json:"storage_account"`            // account ID
 	StorageAccountKey  string `json:"storage_account_key"`        // access key
@@ -23,7 +23,7 @@ func (lc *ListenerConfig) Validate() error {
 		return fmt.Errorf("name is required")
 	}
 	if lc.Driver == "" {
-		return fmt.Errorf("driver is required (azblob, aztable, or azqueue)")
+		return fmt.Errorf("driver is required (azblob, azqueue, aztable, or azfile)")
 	}
 	if lc.Address == "" {
 		return fmt.Errorf("address is required")

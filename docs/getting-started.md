@@ -39,6 +39,9 @@ Choose the driver and matching endpoint:
 | `azblob` | `https://YOUR_ACCOUNT.blob.core.windows.net` |
 | `azqueue` | `https://YOUR_ACCOUNT.queue.core.windows.net` |
 | `aztable` | `https://YOUR_ACCOUNT.table.core.windows.net` |
+| `azfile` | `https://YOUR_ACCOUNT.file.core.windows.net` |
+
+`azfile` works with native agents only; the WASM agent does not support it yet. Azurite does not emulate Azure Files, so it needs a real storage account.
 
 The [example configuration](../example_config.json) shows how to define multiple listeners.
 
