@@ -143,7 +143,13 @@ func (h *BaseHandler) ReceiveLoop() {
 	defer func() {
 		if r := recover(); r != nil {
 			h.ReportError(uuid.Nil, byte(diag.ErrReceivePanic))
-			h.Stop()
+			// A bare BaseHandler has no PacketHandler to Stop through.
+			if h.PacketHandler != nil {
+				h.Stop()
+			} else {
+				h.CloseAllConnections()
+				h.Abort()
+			}
 		}
 	}()
 

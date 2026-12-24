@@ -8,16 +8,18 @@ Run these inside the proxy prompt:
 
 | Command | Action |
 |---|---|
-| `listener ls` | List configured listeners |
-| `listener start NAME` | Start and select a listener |
+| `listener ls [-l]` | List configured listeners; `-l` adds the storage URL and start time |
+| `listener start [NAME]` | Start and select a listener |
 | `listener select NAME` | Select the listener used by `new` |
 | `new --listener NAME --duration 168h` | Generate an agent connection string |
-| `agent ls` | List agents and their session expiry |
-| `agent select FULL_ID` | Select an agent |
-| `agent start --listen 127.0.0.1:1080` | Start its local SOCKS endpoint |
-| `agent stop` | Stop local SOCKS service and its active connections |
-| `agent rm` | Disconnect and remove the selected agent |
-| `listener stop NAME` | Stop the listener and disconnect its agents |
+| `agent ls [-l]` | List agents; `-l` adds full IDs, connection time and session expiry |
+| `agent select ID` | Select an agent |
+| `agent start [--listen 127.0.0.1:1080] [ID]` | Start the agent's local SOCKS endpoint |
+| `agent stop [ID]` | Stop local SOCKS service and its active connections |
+| `agent rm [ID]` | Disconnect and remove the agent |
+| `listener stop [NAME]` | Stop the listener and disconnect its agents |
+
+Commands that take a listener NAME or an agent ID act on the selected one when it is omitted. An agent ID can be shortened to any unique prefix, such as the short ID shown by `agent ls`. Flags come before the ID: `agent start --listen 127.0.0.1:1081 7535e4a9`.
 
 Use `help`, `help agent` or `help listener` for available options. Check the reported SOCKS port when running several agents: if another ProxyBlob endpoint uses 1080, the next port may be selected.
 
@@ -41,7 +43,7 @@ make agent TOKEN='<connection-string>'
 
 The resulting binary contains the credential; keep it private.
 
-`new --duration` controls how long the string permits new connections (default: seven days). Listener configuration can set `"session_duration": "24h"`, the default authorization lifetime for a new session. `agent ls` shows the issued expiry. Changing these settings does not renew existing sessions; reconnect with fresh credentials when needed.
+`new --duration` controls how long the string permits new connections (default: seven days). Listener configuration can set `"session_duration": "24h"`, the default authorization lifetime for a new session. `agent ls -l` shows the issued expiry. Changing these settings does not renew existing sessions; reconnect with fresh credentials when needed.
 
 ## Agents behind a proxy
 

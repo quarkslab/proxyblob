@@ -24,7 +24,7 @@ For UDP, use a SOCKS5 UDP-capable client. BIND requires a native agent and a rea
 
 ## Transfers are slow
 
-Azure request latency and the selected storage service affect speed. Compare the same transfer with Blob, Queue and Table using several runs. Check whether the delay is in connection setup or sustained transfer, and whether it also occurs when accessing the destination directly from the agent.
+Azure request latency and the selected storage service affect speed. Compare the same transfer with Blob, Queue, Table and Files using several runs. Check whether the delay is in connection setup or sustained transfer, and whether it also occurs when accessing the destination directly from the agent.
 
 When reporting a slowdown, include the driver, native or WASM agent, approximate download/upload speed, and whether one or several connections were active.
 

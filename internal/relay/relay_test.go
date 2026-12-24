@@ -41,15 +41,23 @@ func TestReplyEncodesBoundAddressFamily(t *testing.T) {
 		{&net.TCPAddr{IP: net.IPv4(10, 0, 0, 1), Port: 4000}, "10.0.0.1:4000"},
 		{&net.UDPAddr{IP: net.IPv6loopback, Port: 53}, "[::1]:53"},
 		{nil, "0.0.0.0:0"},
+		// The WASM agent's connections report an address without an IP.
+		{&net.TCPAddr{}, "0.0.0.0:0"},
+		{&net.TCPAddr{Port: 8080}, "0.0.0.0:8080"},
 	} {
 		var b bytes.Buffer
 		if err := WriteReply(&b, diag.ErrHostUnreachable, tc.bound); err != nil {
 			t.Fatal(err)
 		}
+		// Payload follows the reply on the stream; it must not be read as the address.
+		b.WriteString("payload")
 		code, addr, err := ReadReply(&b)
 		host, _ := ParseAddress(addr)
 		if err != nil || code != diag.ErrHostUnreachable || host != tc.want {
 			t.Fatalf("reply %v: %d %q %v", tc.bound, code, host, err)
+		}
+		if b.String() != "payload" {
+			t.Fatalf("reply %v consumed payload: %q left", tc.bound, b.String())
 		}
 	}
 }

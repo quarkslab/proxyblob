@@ -156,3 +156,23 @@ func TestReceiveLoopBoundedRetries(t *testing.T) {
 		})
 	}
 }
+
+type panicConn struct{ net.Conn }
+
+func (panicConn) Read([]byte) (int, error) { panic("transport bug") }
+
+// A panic in a bare BaseHandler (no PacketHandler) is contained.
+func TestReceiveLoopPanicWithoutPacketHandler(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	h := NewBaseHandler(context.Background(), panicConn{a})
+	codes := make(chan byte, 1)
+	h.OnError = func(_ uuid.UUID, code byte) { codes <- code }
+	h.ReceiveLoop() // must return, not crash the test binary
+	if code := <-codes; code != byte(diag.ErrReceivePanic) {
+		t.Fatalf("code %d, want ErrReceivePanic", code)
+	}
+	if h.Ctx.Err() == nil {
+		t.Fatal("handler still running after receive panic")
+	}
+}

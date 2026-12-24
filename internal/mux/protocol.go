@@ -6,7 +6,6 @@
 package mux
 
 import (
-	"bytes"
 	"encoding/binary"
 	"proxyblob/internal/diag"
 
@@ -65,29 +64,12 @@ func (p *Packet) EncodedSize() int {
 }
 
 // Encode serializes the packet into a byte slice following the protocol format.
-// Returns nil if any encoding operation fails.
 func (p *Packet) Encode() []byte {
-	buf := bytes.NewBuffer(make([]byte, 0, HeaderSize+len(p.Data)))
-
-	if err := buf.WriteByte(p.Command); err != nil {
-		return nil
-	}
-
-	if _, err := buf.Write(p.ConnectionID[:]); err != nil {
-		return nil
-	}
-
-	if err := binary.Write(buf, binary.BigEndian, uint32(len(p.Data))); err != nil {
-		return nil
-	}
-
-	if len(p.Data) > 0 {
-		if _, err := buf.Write(p.Data); err != nil {
-			return nil
-		}
-	}
-
-	return buf.Bytes()
+	b := make([]byte, 0, HeaderSize+len(p.Data))
+	b = append(b, p.Command)
+	b = append(b, p.ConnectionID[:]...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(p.Data)))
+	return append(b, p.Data...)
 }
 
 // ParseNext parses one packet from the front of buf, which may hold a partial

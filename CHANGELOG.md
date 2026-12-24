@@ -1,5 +1,15 @@
 # Changelog
 
+**ProxyBlob v2.6 - 21/12/2026:**
+
+- New `azfile` listener driver: tunnels over Azure Files. Native agents only; the WASM agent does not support it yet.
+- `agent ls` and `listener ls` are shorter by default; `-l` adds full IDs, connection time, session expiry and storage URLs.
+- `agent start`, `stop`, `select` and `rm` take an agent ID or any unique prefix, such as the short ID.
+- `new` prints the connection string at any log level, and no longer writes it to the log.
+- `--nocolor` and `NO_COLOR` now also apply to log lines, listener status and the prompt.
+- Fixed CONNECT through a WASM agent hanging or losing the target's first bytes.
+- Fixed ID completion offering entries that do not match what was typed.
+
 **ProxyBlob v2.5 (aware) - 25/10/2026:**
 
 - Agents reach storage and relayed connections through the machine's HTTP proxy, including Windows system settings and PAC. See [Agents behind a proxy](docs/usage.md#agents-behind-a-proxy).

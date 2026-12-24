@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"proxyblob/internal/bootstrap"
@@ -274,4 +275,39 @@ type durationFactory struct{ driver *durationDriver }
 
 func (f durationFactory) NewDriver(*aznet.Endpoint, *aznet.Config) (aznet.Driver, error) {
 	return f.driver, nil
+}
+
+// Listing must never expose the account key, which the listen address embeds
+// as URL userinfo while the listener runs.
+func TestListenersNeverShowAccountKey(t *testing.T) {
+	const key = "c2VjcmV0LWFjY291bnQta2V5LWZvci10ZXN0cw=="
+	var listenAddr string
+	l := newFakeListener()
+	o := New([]ListenerConfig{
+		{Name: "keyed", Driver: "fake", Address: "https://acct.blob.core.windows.net", StorageAccountName: "acct", StorageAccountKey: key},
+		{Name: "userinfo", Driver: "fake", Address: "https://acct:" + key + "@acct.queue.core.windows.net", StorageAccountName: "acct", StorageAccountKey: key},
+	}, WithListen(func(_ string, addr string, _ ...aznet.Option) (net.Listener, error) {
+		listenAddr = addr
+		return l, nil
+	}))
+	check := func(phase string) {
+		t.Helper()
+		for _, info := range o.Listeners() {
+			if strings.Contains(info.Address, key) || strings.Contains(info.Address, "@") {
+				t.Fatalf("%s: listener %s shows credentials: %q", phase, info.ID, info.Address)
+			}
+			if !strings.HasPrefix(info.Address, "https://acct.") {
+				t.Fatalf("%s: listener %s address %q", phase, info.ID, info.Address)
+			}
+		}
+	}
+	check("stopped")
+	if err := o.StartListener("keyed"); err != nil {
+		t.Fatal(err)
+	}
+	defer o.StopListener("keyed")
+	if !strings.Contains(listenAddr, key) {
+		t.Skip("listen address no longer embeds the key; nothing to guard")
+	}
+	check("running")
 }

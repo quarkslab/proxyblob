@@ -3,22 +3,23 @@ package main
 import (
 	"fmt"
 	"proxyblob/internal/operator"
+	"slices"
 	"time"
 
 	"github.com/jedib0t/go-pretty/table"
 )
 
-// RenderListenerTable formats listener information into a human-readable table.
-func RenderListenerTable(listeners []operator.ListenerInfo, defaultID string) string {
+// RenderListenerTable formats listeners in configuration order. The short
+// form shows name, status and protocol; long adds the storage URL and start
+// time, which tell apart listeners sharing an account.
+func RenderListenerTable(listeners []operator.ListenerInfo, defaultID string, long bool) string {
 	t := table.NewWriter()
 	t.SetStyle(table.StyleRounded)
-
-	t.AppendHeader(table.Row{
-		"Name",
-		"Status",
-		"Protocol",
-		"Started At",
-	})
+	if long {
+		t.AppendHeader(table.Row{"Name", "Status", "Protocol", "Address", "Started At"})
+	} else {
+		t.AppendHeader(table.Row{"Name", "Status", "Protocol"})
+	}
 
 	// ANSI color codes
 	const (
@@ -28,16 +29,10 @@ func RenderListenerTable(listeners []operator.ListenerInfo, defaultID string) st
 	)
 
 	for _, l := range listeners {
-		marker := ""
+		name := l.ID
 		if l.ID == defaultID {
-			marker = " (default)"
+			name += " (default)"
 		}
-
-		startedAt := ""
-		if l.Status == "running" && !l.StartedAt.IsZero() {
-			startedAt = l.StartedAt.Format("2006-01-02 15:04:05")
-		}
-
 		// Color the status: green for running, red for stopped
 		statusColor := colorReset
 		switch l.Status {
@@ -46,60 +41,72 @@ func RenderListenerTable(listeners []operator.ListenerInfo, defaultID string) st
 		case "stopped":
 			statusColor = colorRed
 		}
-		statusDisplay := statusColor + l.Status + colorReset
-
-		t.AppendRow(table.Row{
-			l.ID + marker,
-			statusDisplay,
-			l.Protocol,
-			startedAt,
-		})
+		status := l.Status
+		if colorOutput {
+			status = statusColor + l.Status + colorReset
+		}
+		if !long {
+			t.AppendRow(table.Row{name, status, l.Protocol})
+			continue
+		}
+		startedAt := ""
+		if l.Status == "running" && !l.StartedAt.IsZero() {
+			startedAt = l.StartedAt.Format("2006-01-02 15:04:05")
+		}
+		t.AppendRow(table.Row{name, status, l.Protocol, l.Address, startedAt})
 	}
 
 	return t.Render()
 }
 
-// RenderAgentTable formats agent information at now. Authorization expiry is
-// informational: it neither guarantees liveness nor schedules disconnection.
-func RenderAgentTable(agents []operator.AgentInfo, now time.Time) string {
+// RenderAgentTable formats agents at now, oldest connection first. The short
+// form fits a normal terminal; long adds every column and the full IDs.
+// Session expiry is informational: it neither guarantees liveness nor
+// schedules disconnection.
+func RenderAgentTable(agents []operator.AgentInfo, now time.Time, long bool) string {
+	agents = slices.Clone(agents)
+	slices.SortStableFunc(agents, func(a, b operator.AgentInfo) int { return a.CreatedAt.Compare(b.CreatedAt) })
+
 	t := table.NewWriter()
 	t.SetStyle(table.StyleRounded)
-
-	t.AppendHeader(table.Row{
-		"Agent ID",
-		"Info",
-		"Listener",
-		"Proxy Port",
-		"Connected At",
-		"Last Seen",
-		"Session Expires (UTC)",
-		"Authorization Remaining",
-	})
-
-	for _, a := range agents {
-		expiry, remaining := "unknown", "unknown"
-		if !a.SessionExpiry.IsZero() {
-			expiry = a.SessionExpiry.UTC().Format(time.RFC3339Nano)
-			if !a.SessionExpiry.After(now) {
-				remaining = "expired"
-			} else if a.SessionExpiry.Sub(now) < time.Second {
-				remaining = "<1s"
-			} else {
-				remaining = a.SessionExpiry.Sub(now).Truncate(time.Second).String()
-			}
-		}
-		t.AppendRow(table.Row{
-			a.ID,
-			a.Info,
-			a.ListenerID,
-			a.ProxyPort,
-			a.CreatedAt.Format("2006-01-02 15:04:05"),
-			formatRelativeTime(a.LastSeenTime()),
-			expiry, remaining,
-		})
+	if long {
+		t.AppendHeader(table.Row{"Agent ID", "Info", "Listener", "Proxy Port", "Connected At", "Last Seen", "Session Expires"})
+	} else {
+		t.AppendHeader(table.Row{"Agent ID", "Info", "Listener", "Proxy Port", "Last Seen"})
 	}
-
+	for _, a := range agents {
+		lastSeen := formatRelativeTime(a.LastSeenTime())
+		if long {
+			t.AppendRow(table.Row{
+				a.ID, a.Info, a.ListenerID, a.ProxyPort,
+				a.CreatedAt.Format("2006-01-02 15:04:05"),
+				lastSeen, formatSessionExpiry(a.SessionExpiry, now),
+			})
+		} else {
+			t.AppendRow(table.Row{shortID(a.ID), a.Info, a.ListenerID, a.ProxyPort, lastSeen})
+		}
+	}
 	return t.Render()
+}
+
+// formatSessionExpiry shows when the session expires and how long remains, in
+// one column: "2026-11-16 13:49:10 UTC (23h59m40s)". The zero time is unknown
+// (aznet did not report it) and is never estimated.
+func formatSessionExpiry(expiry, now time.Time) string {
+	if expiry.IsZero() {
+		return "unknown"
+	}
+	remaining := expiry.Sub(now)
+	var left string
+	switch {
+	case remaining <= 0:
+		left = "expired"
+	case remaining < time.Second:
+		left = "<1s"
+	default:
+		left = remaining.Truncate(time.Second).String()
+	}
+	return expiry.UTC().Format("2006-01-02 15:04:05 UTC") + " (" + left + ")"
 }
 
 // formatRelativeTime returns a human-readable relative time string.

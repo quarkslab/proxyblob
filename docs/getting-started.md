@@ -39,6 +39,9 @@ Choose the driver and matching endpoint:
 | `azblob` | `https://YOUR_ACCOUNT.blob.core.windows.net` |
 | `azqueue` | `https://YOUR_ACCOUNT.queue.core.windows.net` |
 | `aztable` | `https://YOUR_ACCOUNT.table.core.windows.net` |
+| `azfile` | `https://YOUR_ACCOUNT.file.core.windows.net` |
+
+`azfile` works with native agents only; the WASM agent does not support it yet. Azurite does not emulate Azure Files, so it needs a real storage account.
 
 The [example configuration](../example_config.json) shows how to define multiple listeners.
 
@@ -101,11 +104,11 @@ Replace the placeholder with the generated value. The proxy displays **Agent con
 
 ```text
 agent ls
-agent select <full-agent-id>
+agent select <agent-id>
 agent start --listen 127.0.0.1:1080
 ```
 
-Use the full ID from `agent ls`, or tab completion. Check the **Proxy started** message for the port in use.
+Use the short ID from `agent ls` (any unique prefix of the full ID works), or tab completion. Check the **Proxy started** message for the port in use.
 
 ## Use the SOCKS proxy
 
@@ -131,6 +134,6 @@ listener stop demo
 exit
 ```
 
-`agent stop` stops local SOCKS service; `agent rm` disconnects the selected agent. A successful listener stop prints **Listener stopped**. Shared listener discovery resources remain in Azure; remove them only when that listener is retired and all its users have stopped.
+`agent stop` stops local SOCKS service; `agent rm` disconnects the selected agent. Both also take an agent ID. A successful listener stop prints **Listener stopped**. Shared listener discovery resources remain in Azure; remove them only when that listener is retired and all its users have stopped.
 
 See [usage](usage.md) for more commands or [troubleshooting](troubleshooting.md) if a step fails.

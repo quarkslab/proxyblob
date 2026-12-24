@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"proxyblob/internal/operator"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/desertbit/grumble"
@@ -30,34 +32,42 @@ const banner = `
     |_|   |_|  \___/_/\_\\__, |____/|_|\___/|_.__/ 
                          |___/                     
 
-    SOCKS Proxy over Azure Storage services (v2.5 - aware)
-   ---------------------------------------------------------
+    SOCKS Proxy over Azure Storage services (v2.6)
+   ------------------------------------------------
 
 `
 
 // AddCommands registers all CLI commands with the application.
 func AddCommands(app *grumble.App) {
+	// -l/--long on the list commands shows every column.
+	longFlag := func(f *grumble.Flags) {
+		f.Bool("l", "long", false, "show every column")
+	}
+
 	// Parent command for listener management
+	listListeners := func(c *grumble.Context) error {
+		listenerInfos := op.Listeners()
+		if len(listenerInfos) == 0 {
+			c.App.Println("No listeners configured")
+			return nil
+		}
+		c.App.Println(RenderListenerTable(listenerInfos, selectedListener, c.Flags.Bool("long")))
+		return nil
+	}
 	listenerCmd := &grumble.Command{
-		Name: "listener",
-		Help: "manage listeners",
+		Name:  "listener",
+		Help:  "manage listeners",
+		Flags: longFlag,
+		Run:   listListeners, // default action: list
 	}
 
 	// Subcommand: listener list
 	listenerCmd.AddCommand(&grumble.Command{
 		Name:    "list",
 		Aliases: []string{"ls"},
-		Help:    "list all listeners",
-		Run: func(c *grumble.Context) error {
-			listenerInfos := op.Listeners()
-			if len(listenerInfos) == 0 {
-				log.Info().Msg("No listeners configured")
-				return nil
-			}
-
-			c.App.Println(RenderListenerTable(listenerInfos, selectedListener))
-			return nil
-		},
+		Help:    "list listeners",
+		Flags:   longFlag,
+		Run:     listListeners,
 	})
 
 	// Subcommand: listener start
@@ -150,19 +160,6 @@ func AddCommands(app *grumble.App) {
 		},
 	})
 
-	// Default action for listener command (list)
-	listenerCmd.Run = func(c *grumble.Context) error {
-		listenerInfos := op.Listeners()
-		if len(listenerInfos) == 0 {
-			log.Info().Msg("No listeners configured")
-			return nil
-		}
-
-		c.App.Println("Listeners:")
-		c.App.Println(RenderListenerTable(listenerInfos, selectedListener))
-		return nil
-	}
-
 	app.AddCommand(listenerCmd)
 
 	// Command to create a new agent connection string
@@ -191,32 +188,38 @@ func AddCommands(app *grumble.App) {
 				return nil
 			}
 
-			log.Info().Str("listener_id", listenerID).Str("connection_string", connString).Msg("Connection string generated")
+			// The string is the command's output, not a log event: print it at any
+			// log level, and keep the credential out of the log stream.
+			log.Info().Str("listener_id", listenerID).Str("validity", expiry.String()).Msg("Connection string generated")
+			c.App.Println(connString)
 			return nil
 		},
 	})
 
 	// Parent command for agent management
+	listAgents := func(c *grumble.Context) error {
+		agents := op.Agents()
+		if len(agents) == 0 {
+			c.App.Println("No agents connected")
+			return nil
+		}
+		c.App.Println(RenderAgentTable(agents, time.Now(), c.Flags.Bool("long")))
+		return nil
+	}
 	agentCmd := &grumble.Command{
-		Name: "agent",
-		Help: "manage agents",
+		Name:  "agent",
+		Help:  "manage agents",
+		Flags: longFlag,
+		Run:   listAgents, // default action: list
 	}
 
 	// Subcommand: agent list
 	agentCmd.AddCommand(&grumble.Command{
 		Name:    "list",
 		Aliases: []string{"ls"},
-		Help:    "list all connected agents",
-		Run: func(c *grumble.Context) error {
-			agents := op.Agents()
-			if len(agents) == 0 {
-				log.Info().Msg("No agents connected")
-				return nil
-			}
-
-			c.App.Println(RenderAgentTable(agents, time.Now()))
-			return nil
-		},
+		Help:    "list connected agents",
+		Flags:   longFlag,
+		Run:     listAgents,
 	})
 
 	// Subcommand: agent select
@@ -225,22 +228,17 @@ func AddCommands(app *grumble.App) {
 		Aliases: []string{"use"},
 		Help:    "select an agent for subsequent commands",
 		Args: func(a *grumble.Args) {
-			a.String("agent-id", "ID of the agent to select")
+			a.String("agent-id", "ID of the agent to select (a unique prefix is enough)")
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID := c.Args.String("agent-id")
-
-			// Verify agent exists
-			if !op.HasAgent(agentID) {
-				log.Error().Str("agent_id", agentID).Msg("Agent not found")
+			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			if !ok {
 				return nil
 			}
-
 			selectedAgent = agentID
 			log.Info().Str("agent_id", agentID).Msg("Agent selected")
-			c.App.SetPrompt(agentID[:8] + " » ")
-
+			c.App.SetPrompt(shortID(agentID) + " » ")
 			return nil
 		},
 	})
@@ -248,26 +246,28 @@ func AddCommands(app *grumble.App) {
 	// Subcommand: agent start
 	agentCmd.AddCommand(&grumble.Command{
 		Name: "start",
-		Help: "start SOCKS proxy for the selected agent",
+		Help: "start the SOCKS proxy for an agent",
 		Flags: func(f *grumble.Flags) {
 			f.String("l", "listen", "127.0.0.1:1080", "listen address for SOCKS server")
 		},
+		Args: func(a *grumble.Args) {
+			a.String("agent-id", agentArgHelp, grumble.Default(""))
+		},
+		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			if selectedAgent == "" {
-				log.Warn().Msg("No agent selected. Use 'agent select <agent-id>' first")
+			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			if !ok {
 				return nil
 			}
-
 			listenAddr := c.Flags.String("listen")
-			addr, err := op.StartProxy(selectedAgent, listenAddr)
+			addr, err := op.StartProxy(agentID, listenAddr)
 			switch {
 			case errors.Is(err, operator.ErrProxyRunning):
-				log.Warn().Msg("Proxy already running for this agent")
+				log.Warn().Str("agent_id", agentID).Msg("Proxy already running for this agent")
 				return nil
 			case errors.Is(err, operator.ErrAgentNotFound):
-				log.Error().Msg("Selected agent no longer connected")
-				selectedAgent = ""
-				c.App.SetPrompt("proxyblob » ")
+				log.Error().Str("agent_id", agentID).Msg("Agent no longer connected")
+				clearSelectionIf(c, agentID)
 				return nil
 			case errors.Is(err, operator.ErrAgentClosed):
 				return err
@@ -279,8 +279,7 @@ func AddCommands(app *grumble.App) {
 			if _, wanted, _ := net.SplitHostPort(listenAddr); wanted != portStr {
 				log.Warn().Str("used_port", wanted).Str("selected_port", portStr).Msg("Proxy already running on this port")
 			}
-			log.Info().Str("agent_id", selectedAgent).Str("port", portStr).Msg("Proxy started")
-
+			log.Info().Str("agent_id", agentID).Str("port", portStr).Msg("Proxy started")
 			return nil
 		},
 	})
@@ -288,20 +287,21 @@ func AddCommands(app *grumble.App) {
 	// Subcommand: agent stop
 	agentCmd.AddCommand(&grumble.Command{
 		Name: "stop",
-		Help: "stop the proxy for the selected agent",
+		Help: "stop the SOCKS proxy for an agent",
+		Args: func(a *grumble.Args) {
+			a.String("agent-id", agentArgHelp, grumble.Default(""))
+		},
+		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			if selectedAgent == "" {
-				log.Warn().Msg("No agent selected. Use 'agent select <agent-id>' first")
+			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			if !ok {
 				return nil
 			}
-
-			if err := op.StopProxy(selectedAgent); err != nil {
-				log.Warn().Msg("No proxy running for this agent")
+			if err := op.StopProxy(agentID); err != nil {
+				log.Warn().Str("agent_id", agentID).Msg("No proxy running for this agent")
 				return nil
 			}
-
-			log.Info().Str("agent_id", selectedAgent).Msg("Proxy stopped")
-
+			log.Info().Str("agent_id", agentID).Msg("Proxy stopped")
 			return nil
 		},
 	})
@@ -312,64 +312,114 @@ func AddCommands(app *grumble.App) {
 		Aliases: []string{"rm"},
 		Help:    "remove an agent (disconnect and stop proxy)",
 		Args: func(a *grumble.Args) {
-			a.String("agent-id", "ID of the agent to disconnect", grumble.Default(selectedAgent))
+			a.String("agent-id", agentArgHelp, grumble.Default(""))
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID := c.Args.String("agent-id")
-			if agentID == "" {
-				agentID = selectedAgent
+			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			if !ok {
+				return nil
 			}
-
 			err := op.RemoveAgent(agentID)
 			if errors.Is(err, operator.ErrAgentNotFound) {
 				log.Error().Str("agent_id", agentID).Msg("Agent not found")
 				return nil
 			}
-
 			// Selection follows local removal even when remote cleanup fails.
-			if selectedAgent == agentID {
-				selectedAgent = ""
-				c.App.SetPrompt("proxyblob » ")
-			}
-
+			clearSelectionIf(c, agentID)
 			if err != nil {
 				return err
 			}
-
 			log.Info().Str("agent_id", agentID).Msg("Agent disconnected")
-
 			return nil
 		},
 	})
-
-	// Default action for agent command (list)
-	agentCmd.Run = func(c *grumble.Context) error {
-		agents := op.Agents()
-		if len(agents) == 0 {
-			log.Info().Msg("No agents connected")
-			return nil
-		}
-
-		c.App.Println(RenderAgentTable(agents, time.Now()))
-		return nil
-	}
 
 	app.AddCommand(agentCmd)
 }
 
 // CompleteAgents provides tab completion for agent IDs.
-func CompleteAgents(_ string, _ []string) []string {
-	return op.AgentIDs()
+func CompleteAgents(prefix string, _ []string) []string {
+	return withPrefix(op.AgentIDs(), prefix)
+}
+
+// withPrefix keeps the candidates that start with prefix. grumble strips the
+// prefix from every candidate it is given, so one that does not match would be
+// shown glued to it (typing "pro" would offer "promyproxyblob").
+func withPrefix(candidates []string, prefix string) []string {
+	var matches []string
+	for _, c := range candidates {
+		if strings.HasPrefix(c, prefix) {
+			matches = append(matches, c)
+		}
+	}
+	return matches
+}
+
+// agentArgHelp describes the optional agent argument of start, stop and remove.
+const agentArgHelp = "ID of the agent, or a unique prefix (defaults to selected agent)"
+
+// shortID is the agent ID prefix shown in the prompt and the short listing.
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// resolveAgent maps an agent argument to a connected agent's full ID: an empty
+// argument means the selected agent, and a unique prefix (such as the short ID
+// in the listing) is enough. It logs why it failed and reports false.
+func resolveAgent(arg string) (string, bool) {
+	if arg == "" {
+		if selectedAgent == "" {
+			log.Error().Msg("No agent specified and no agent selected. Use 'agent select <id>' first or specify an agent ID")
+			return "", false
+		}
+		return selectedAgent, true
+	}
+	if op.HasAgent(arg) {
+		return arg, true
+	}
+	matches := matchPrefix(op.AgentIDs(), arg)
+	switch len(matches) {
+	case 1:
+		return matches[0], true
+	case 0:
+		log.Error().Str("agent_id", arg).Msg("Agent not found")
+	default:
+		log.Error().Str("agent_id", arg).Strs("matches", matches).Msg("Agent ID prefix is ambiguous")
+	}
+	return "", false
+}
+
+// matchPrefix returns the IDs starting with prefix, sorted.
+func matchPrefix(ids []string, prefix string) []string {
+	var matches []string
+	for _, id := range ids {
+		if strings.HasPrefix(id, prefix) {
+			matches = append(matches, id)
+		}
+	}
+	slices.Sort(matches)
+	return matches
+}
+
+// clearSelectionIf drops the selection when it names agentID.
+func clearSelectionIf(c *grumble.Context, agentID string) {
+	if selectedAgent == agentID {
+		selectedAgent = ""
+		c.App.SetPrompt("proxyblob » ")
+	}
 }
 
 // CompleteListeners provides tab completion for listener IDs.
-func CompleteListeners(_ string, _ []string) []string {
-	var completions []string
+func CompleteListeners(prefix string, _ []string) []string {
+	var names []string
 	for _, listenerConfig := range config.Listeners {
-		completions = append(completions, listenerConfig.Name)
+		names = append(names, listenerConfig.Name)
 	}
-	return completions
+	return withPrefix(names, prefix)
 }
 
 // setupCLI initializes the command-line interface with basic configuration.
@@ -400,6 +450,13 @@ func setupCLI() *grumble.App {
 
 	// Initialize configuration when the app starts
 	app.OnInit(func(a *grumble.App, flags grumble.FlagMap) error {
+		// Before anything is logged, so every line honours it. grumble colors
+		// its default prompt before parsing --nocolor, so set it again.
+		if flags.Bool("nocolor") || !colorOutput {
+			a.Config().NoColor = true
+			disableColor()
+			a.SetPrompt("proxyblob » ")
+		}
 		// Load configuration
 		var err error
 		config, err = LoadConfig(flags.String("config"))
