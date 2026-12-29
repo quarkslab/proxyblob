@@ -232,7 +232,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -255,7 +255,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -293,7 +293,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -316,7 +316,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -370,7 +370,10 @@ func shortID(id string) string {
 // resolveAgent maps an agent argument to a connected agent's full ID: an empty
 // argument means the selected agent, and a unique prefix (such as the short ID
 // in the listing) is enough. It logs why it failed and reports false.
-func resolveAgent(arg string) (string, bool) {
+func resolveAgent(c *grumble.Context, arg string) (string, bool) {
+	if selectedAgent != "" && !op.HasAgent(selectedAgent) {
+		clearSelectionIf(c, selectedAgent)
+	}
 	if arg == "" {
 		if selectedAgent == "" {
 			log.Error().Msg("No agent specified and no agent selected. Use 'agent select <id>' first or specify an agent ID")
