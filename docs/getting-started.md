@@ -88,7 +88,7 @@ listener start demo
 new
 ```
 
-Copy the complete `connection_string` value from the output, without the log prefix. Keep it private.
+Copy the complete `connection_string` value from the output. Keep it private.
 
 ## Connect an agent
 

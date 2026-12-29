@@ -47,7 +47,7 @@ The resulting binary contains the credential; keep it private.
 
 ## Agents behind a proxy
 
-A native agent reaches storage through the machine's HTTP proxy when there is one. It uses the standard `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables, and on Windows, when none of them is set, the system proxy settings, including a PAC file or automatic detection. The settings are read when the agent starts; restart it to pick up a change. A PAC file is still consulted for each new connection.
+A native agent reaches storage through the machine's HTTP proxy when there is one. It uses the standard `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables, and on Windows, when none of them is set, the system proxy settings, including a PAC file or automatic detection. Environment variables are consulted for each new connection; on Windows, restart the agent after changing system proxy settings. A PAC file is still consulted for each new connection.
 
 Put credentials in the proxy URL, with special characters percent-encoded:
 
@@ -91,7 +91,7 @@ Normal operation uses `info`. For connection diagnostics:
 
 You can also set `"log_level": "debug"` at the top level of `config.json`. The startup flag overrides configuration. Available levels are `trace`, `debug`, `info`, `warn` and `error`.
 
-Use `info` for interactive operation: `warn` and `error` also hide confirmations and generated connection strings. Common socket closures appear at `debug`; unexpected failures remain warnings.
+Use `info` for interactive operation: `warn` and `error` hide info logs and confirmations, but `new` still prints the generated connection string at any log level. Common socket closures appear at `debug`; unexpected failures remain warnings. Listener addresses in logs and listings omit credentials (userinfo, query and fragment).
 
 ## Upgrading
 
