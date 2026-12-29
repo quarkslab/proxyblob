@@ -138,6 +138,9 @@ func monitorAgent(agent *AgentConnection) {
 
 func (a *AgentConnection) close() error {
 	a.closeOnce.Do(func() {
+		// proxyMu precedes agent.mu everywhere, so a disconnect cannot race a
+		// StartProxy into reporting a listener that Stop/close then tears down.
+		a.op.proxyMu.Lock()
 		a.mu.Lock()
 		a.closed = true
 		if a.server != nil {
@@ -145,6 +148,7 @@ func (a *AgentConnection) close() error {
 		}
 		a.op.proxies.Delete(a.ID)
 		a.mu.Unlock()
+		a.op.proxyMu.Unlock()
 		// Abort expires transport I/O to release the protocol goroutines. Wait
 		// for its writer before replacing that deadline: aznet.Close must be
 		// able to send its FIN, but no interrupted DATA write may resume.
@@ -204,6 +208,8 @@ func (o *Operator) HasAgent(agentID string) bool {
 // agent's proxy already uses that port, the next free one is chosen; the
 // returned address is the one actually bound.
 func (o *Operator) StartProxy(agentID, listenAddr string) (net.Addr, error) {
+	o.proxyMu.Lock()
+	defer o.proxyMu.Unlock()
 	if _, exists := o.proxies.Load(agentID); exists {
 		return nil, ErrProxyRunning
 	}
@@ -221,7 +227,10 @@ func (o *Operator) StartProxy(agentID, listenAddr string) (net.Addr, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse listen address %q: %w", listenAddr, err)
 	}
-	portInt, _ := strconv.Atoi(port)
+	portInt, err := strconv.Atoi(port)
+	if err != nil || portInt < 0 || portInt > 65535 {
+		return nil, fmt.Errorf("invalid listen port %q in %q", port, listenAddr)
+	}
 	for {
 		portAvailable := true
 		o.proxies.Range(func(_, value any) bool {
@@ -251,6 +260,8 @@ func (o *Operator) StartProxy(agentID, listenAddr string) (net.Addr, error) {
 
 // StopProxy stops the agent's local SOCKS listener; the agent stays connected.
 func (o *Operator) StopProxy(agentID string) error {
+	o.proxyMu.Lock()
+	defer o.proxyMu.Unlock()
 	val, exists := o.proxies.LoadAndDelete(agentID)
 	if !exists {
 		return ErrProxyNotRunning

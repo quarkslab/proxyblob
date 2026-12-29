@@ -63,8 +63,11 @@ func (o *Operator) StartListener(listenerID string) error {
 	o.startMu.Lock()
 	defer o.startMu.Unlock()
 	if val, ok := o.listeners.Load(listenerID); ok {
-		if val.(*ListenerState).status() != stopped {
+		switch val.(*ListenerState).status() {
+		case running:
 			return fmt.Errorf("listener '%s' is already running", listenerID)
+		case stopping:
+			return fmt.Errorf("listener '%s' is stopping; wait for cleanup to complete", listenerID)
 		}
 	}
 

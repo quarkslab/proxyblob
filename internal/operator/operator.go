@@ -35,6 +35,7 @@ type Operator struct {
 	listen    ListenFunc
 	configs   []ListenerConfig
 	startMu   sync.Mutex // serializes listener starts
+	proxyMu   sync.Mutex // serializes SOCKS proxy start, stop and removal
 	listeners sync.Map   // listener name → *ListenerState
 	agents    sync.Map   // agent ID → *AgentConnection
 	proxies   sync.Map   // agent ID → *proxy.ProxyServer with a running SOCKS port
