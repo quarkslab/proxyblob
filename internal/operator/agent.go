@@ -78,7 +78,7 @@ func (o *Operator) acceptAgentLoop(ctx context.Context, listenerID string, state
 			}
 			failures++
 			if !retryAccept(err) || failures >= 20 {
-				log.Error().Err(err).Str("listener_id", listenerID).Msg("Accept failed, stopping listener")
+				log.Error().Err(redactError(err, state.Config)).Str("listener_id", listenerID).Msg("Accept failed, stopping listener")
 				state.beginStop() // teardown waits for this loop; never wait here
 				return
 			}

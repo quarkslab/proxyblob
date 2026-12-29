@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,7 +104,7 @@ func (o *Operator) StartListener(listenerID string) error {
 	l, err := o.listen(listenerConfig.Driver, listenAddr, opts...)
 	if err != nil {
 		cancel()
-		return fmt.Errorf("failed to start aznet listener: %v", err)
+		return fmt.Errorf("failed to start aznet listener: %w", redactError(err, listenerConfig))
 	}
 	listener, ok := l.(bootstrapListener)
 	if !ok {
@@ -125,7 +126,7 @@ func (o *Operator) StartListener(listenerID string) error {
 	state.phase = running
 	o.listeners.Store(listenerID, state)
 
-	log.Info().Str("listener_id", listenerID).Str("driver", listenerConfig.Driver).Str("addr", listenerConfig.Address).Msg("Aznet listener started")
+	log.Info().Str("listener_id", listenerID).Str("driver", listenerConfig.Driver).Str("addr", redactURL(listenerConfig.Address)).Msg("Aznet listener started")
 
 	go o.acceptAgents(ctx, listenerID, state)
 	return nil
@@ -190,15 +191,52 @@ func (o *Operator) Listeners() []ListenerInfo {
 	return infos
 }
 
-// redactURL drops any userinfo (credentials) from a URL meant for display.
-// A string that does not parse as a URL is withheld entirely.
+// redactURL drops userinfo, query and fragment from a URL meant for display:
+// any of them can carry a key or a SAS signature. A string that does not parse
+// as a URL is withheld entirely.
 func redactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "(invalid URL)"
 	}
 	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
 	return u.String()
+}
+
+// redactedError keeps an error's identity for errors.Is/errors.As while hiding
+// credentials from its message.
+type redactedError struct {
+	err  error
+	text string
+}
+
+func (e redactedError) Error() string { return e.text }
+func (e redactedError) Unwrap() error { return e.err }
+
+// redactError removes the configured key from a startup failure before it is
+// logged or returned: storage SDKs can echo the keyed listen address or
+// connection string in their errors.
+func redactError(err error, lc *ListenerConfig) error {
+	if err == nil || lc == nil || lc.StorageAccountKey == "" {
+		return err
+	}
+	msg := err.Error()
+	redacted := msg
+	for _, form := range []string{
+		lc.StorageAccountKey,
+		url.QueryEscape(lc.StorageAccountKey),
+		url.UserPassword(lc.StorageAccountName, lc.StorageAccountKey).String(),
+	} {
+		if form != "" {
+			redacted = strings.ReplaceAll(redacted, form, "(redacted)")
+		}
+	}
+	if redacted == msg {
+		return err
+	}
+	return redactedError{err: err, text: redacted}
 }
 
 func (s *ListenerState) status() listenerPhase { s.mu.Lock(); defer s.mu.Unlock(); return s.phase }
@@ -238,6 +276,7 @@ func (s *ListenerState) beginStop() {
 			}
 			return true
 		})
+		err = redactError(err, s.Config)
 		// Close deliberately preserves bootstrap resources. Credentials may still
 		// refer to this namespace; only its administrator may explicitly delete it.
 		s.mu.Lock()

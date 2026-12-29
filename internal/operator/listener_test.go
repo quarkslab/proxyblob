@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -18,6 +19,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/atsika/aznet"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 // Exercise the selected aznet implementation, not a substitute AcceptError.
@@ -310,4 +313,97 @@ func TestListenersNeverShowAccountKey(t *testing.T) {
 		t.Skip("listen address no longer embeds the key; nothing to guard")
 	}
 	check("running")
+}
+
+// Startup logs and listener listings must never expose credentials, even when
+// the configured address carries userinfo, a SAS query or a fragment.
+func TestListenerStartNeverLogsAccountKey(t *testing.T) {
+	const key = "c2VjcmV0LWFjY291bnQta2V5LWZvci10ZXN0cw=="
+	cfg := ListenerConfig{
+		Name: "keyed", Driver: "fake",
+		Address:            "https://acct:" + key + "@acct.queue.core.windows.net?sv=2026&sig=secret-signature#frag",
+		StorageAccountName: "acct", StorageAccountKey: key,
+	}
+	var buf bytes.Buffer
+	previousLog := log.Logger
+	log.Logger = zerolog.New(&buf)
+	defer func() { log.Logger = previousLog }()
+
+	l := newFakeListener()
+	o := New([]ListenerConfig{cfg}, WithListen(func(_ string, addr string, _ ...aznet.Option) (net.Listener, error) {
+		if !strings.Contains(addr, key) {
+			t.Errorf("listen address missing key: %q", addr)
+		}
+		return l, nil
+	}))
+	if err := o.StartListener("keyed"); err != nil {
+		t.Fatal(err)
+	}
+	defer o.StopListener("keyed")
+	logged := buf.String()
+	for _, secret := range []string{key, "secret-signature", "frag"} {
+		if strings.Contains(logged, secret) {
+			t.Fatalf("startup log leaked %q: %s", secret, logged)
+		}
+	}
+	if !strings.Contains(logged, "https://acct.queue.core.windows.net") {
+		t.Fatalf("startup log lost redacted address: %s", logged)
+	}
+	for _, info := range o.Listeners() {
+		for _, secret := range []string{key, "secret-signature", "frag", "@"} {
+			if strings.Contains(info.Address, secret) {
+				t.Fatalf("listing leaked %q: %q", secret, info.Address)
+			}
+		}
+		if info.Address != "https://acct.queue.core.windows.net" {
+			t.Fatalf("listing address = %q", info.Address)
+		}
+	}
+}
+
+// A driver error echoing the keyed listen address is redacted while keeping
+// its wrapped identity for errors.Is.
+func TestListenerStartRedactsDriverErrors(t *testing.T) {
+	const key = "c2VjcmV0LWFjY291bnQta2V5LWZvci10ZXN0cw=="
+	sentinel := errors.New("storage failure")
+	cfg := ListenerConfig{
+		Name: "keyed", Driver: "fake", Address: "https://acct.blob.core.windows.net",
+		StorageAccountName: "acct", StorageAccountKey: key,
+	}
+	wantErr := fmt.Errorf("%w: https://acct:%s@acct.blob.core.windows.net", sentinel, key)
+	o := New([]ListenerConfig{cfg}, WithListen(func(string, string, ...aznet.Option) (net.Listener, error) {
+		return nil, wantErr
+	}))
+	err := o.StartListener("keyed")
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("lost wrapped error identity: %v", err)
+	}
+	if strings.Contains(err.Error(), key) {
+		t.Fatalf("startup error leaked the account key: %v", err)
+	}
+}
+
+// Teardown errors from the transport can also echo the keyed listen address.
+func TestListenerStopRedactsCleanupErrors(t *testing.T) {
+	const key = "c2VjcmV0LWFjY291bnQta2V5LWZvci10ZXN0cw=="
+	sentinel := errors.New("cleanup failure")
+	l := newFakeListener()
+	l.closeErr = fmt.Errorf("%w: https://acct:%s@acct.blob.core.windows.net", sentinel, key)
+	cfg := ListenerConfig{
+		Name: "keyed", Driver: "fake", Address: "https://acct.blob.core.windows.net",
+		StorageAccountName: "acct", StorageAccountKey: key,
+	}
+	o := New([]ListenerConfig{cfg}, WithListen(func(string, string, ...aznet.Option) (net.Listener, error) {
+		return l, nil
+	}))
+	if err := o.StartListener("keyed"); err != nil {
+		t.Fatal(err)
+	}
+	err := o.StopListener("keyed")
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("lost wrapped error identity: %v", err)
+	}
+	if strings.Contains(err.Error(), key) {
+		t.Fatalf("cleanup error leaked the account key: %v", err)
+	}
 }
