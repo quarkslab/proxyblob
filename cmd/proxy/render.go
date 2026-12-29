@@ -75,7 +75,7 @@ func RenderAgentTable(agents []operator.AgentInfo, now time.Time, long bool) str
 		t.AppendHeader(table.Row{"Agent ID", "Info", "Listener", "Proxy Port", "Last Seen"})
 	}
 	for _, a := range agents {
-		lastSeen := formatRelativeTime(a.LastSeenTime())
+		lastSeen := formatRelativeTime(a.LastSeenTime(), now)
 		if long {
 			t.AppendRow(table.Row{
 				a.ID, a.Info, a.ListenerID, a.ProxyPort,
@@ -109,9 +109,13 @@ func formatSessionExpiry(expiry, now time.Time) string {
 	return expiry.UTC().Format("2006-01-02 15:04:05 UTC") + " (" + left + ")"
 }
 
-// formatRelativeTime returns a human-readable relative time string.
-func formatRelativeTime(t time.Time) string {
-	d := time.Since(t)
+// formatRelativeTime returns a human-readable relative time string at now.
+// An unknown (zero) timestamp is reported as unknown rather than as an age.
+func formatRelativeTime(t, now time.Time) string {
+	if t.IsZero() {
+		return "unknown"
+	}
+	d := max(now.Sub(t), 0)
 	switch {
 	case d < time.Minute:
 		return fmt.Sprintf("%ds ago", int(d.Seconds()))

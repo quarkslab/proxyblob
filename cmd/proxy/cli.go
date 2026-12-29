@@ -75,15 +75,12 @@ func AddCommands(app *grumble.App) {
 		Name: "start",
 		Help: "start a listener",
 		Args: func(a *grumble.Args) {
-			a.StringList("listener-id", "ID of the listener to start")
+			a.String("listener-id", "ID of the listener to start", grumble.Default(""))
 		},
 		Completer: CompleteListeners,
 		Run: func(c *grumble.Context) error {
-			listenerIDs := c.Args.StringList("listener-id")
-			listenerID := ""
-			if len(listenerIDs) != 0 {
-				listenerID = listenerIDs[0]
-			} else {
+			listenerID := c.Args.String("listener-id")
+			if listenerID == "" {
 				listenerID = selectedListener
 			}
 			if listenerID == "" {
@@ -104,15 +101,12 @@ func AddCommands(app *grumble.App) {
 		Name: "stop",
 		Help: "stop a listener",
 		Args: func(a *grumble.Args) {
-			a.StringList("listener-id", "ID of the listener to stop")
+			a.String("listener-id", "ID of the listener to stop", grumble.Default(""))
 		},
 		Completer: CompleteListeners,
 		Run: func(c *grumble.Context) error {
-			listenerIDs := c.Args.StringList("listener-id")
-			listenerID := ""
-			if len(listenerIDs) != 0 {
-				listenerID = listenerIDs[0]
-			} else {
+			listenerID := c.Args.String("listener-id")
+			if listenerID == "" {
 				listenerID = selectedListener
 			}
 			if listenerID == "" {
@@ -232,7 +226,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -255,7 +249,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -293,7 +287,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -316,7 +310,7 @@ func AddCommands(app *grumble.App) {
 		},
 		Completer: CompleteAgents,
 		Run: func(c *grumble.Context) error {
-			agentID, ok := resolveAgent(c.Args.String("agent-id"))
+			agentID, ok := resolveAgent(c, c.Args.String("agent-id"))
 			if !ok {
 				return nil
 			}
@@ -370,7 +364,8 @@ func shortID(id string) string {
 // resolveAgent maps an agent argument to a connected agent's full ID: an empty
 // argument means the selected agent, and a unique prefix (such as the short ID
 // in the listing) is enough. It logs why it failed and reports false.
-func resolveAgent(arg string) (string, bool) {
+func resolveAgent(c *grumble.Context, arg string) (string, bool) {
+	forgetDisconnectedSelection(c)
 	if arg == "" {
 		if selectedAgent == "" {
 			log.Error().Msg("No agent specified and no agent selected. Use 'agent select <id>' first or specify an agent ID")
@@ -403,6 +398,15 @@ func matchPrefix(ids []string, prefix string) []string {
 	}
 	slices.Sort(matches)
 	return matches
+}
+
+// forgetDisconnectedSelection drops a selection whose agent has disconnected,
+// so commands never act on a stale ID and the prompt does not keep showing it.
+func forgetDisconnectedSelection(c *grumble.Context) {
+	if selectedAgent != "" && !op.HasAgent(selectedAgent) {
+		log.Warn().Str("agent_id", selectedAgent).Msg("Selected agent disconnected; clearing selection")
+		clearSelectionIf(c, selectedAgent)
+	}
 }
 
 // clearSelectionIf drops the selection when it names agentID.

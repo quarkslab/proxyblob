@@ -70,6 +70,38 @@ func TestRenderAgentTableShortAndLong(t *testing.T) {
 	}
 }
 
+// Relative times must use the same now as the expiry column, and an agent
+// without a last-seen timestamp must not show a negative age.
+func TestRenderAgentTableUsesNow(t *testing.T) {
+	now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	seen := testAgent("aaaaaaaa-1111-4111-8111-111111111111", "seen@host", now.Add(-2*time.Hour))
+	unknown := testAgent("bbbbbbbb-2222-4222-8222-222222222222", "unknown@host", now.Add(-time.Minute))
+	unknown.LastSeen.Store(0)
+	table := RenderAgentTable([]operator.AgentInfo{unknown, seen}, now, false)
+	if !strings.Contains(table, "2h ago") {
+		t.Errorf("table did not use now for last seen:\n%s", table)
+	}
+	if !strings.Contains(table, "unknown") {
+		t.Errorf("table did not mark zero last seen as unknown:\n%s", table)
+	}
+}
+
+func TestFormatRelativeTimeUsesNow(t *testing.T) {
+	now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Time{}, "unknown"},
+		{now.Add(-2 * time.Hour), "2h ago"},
+		{now.Add(5 * time.Second), "0s ago"},
+	} {
+		if got := formatRelativeTime(tc.at, now); got != tc.want {
+			t.Errorf("formatRelativeTime(%v, %v) = %q, want %q", tc.at, now, got, tc.want)
+		}
+	}
+}
+
 func TestMatchPrefix(t *testing.T) {
 	ids := []string{"7535e4a9-aaaa", "7535ffff-bbbb", "25bdf9de-cccc"}
 	for _, tc := range []struct {
